@@ -5,6 +5,7 @@
 -- prefer tagging the stream instead of listing names here:
 --   PIPEWIRE_PROPS='media.role=Communication'  (pipewire/ALSA-plugin clients)
 --   PULSE_PROP='media.role=phone'              (pulse clients)
+-- Any recording app now triggers it via ../scripts/policy-bluetooth.lua; this list is unused.
 -- Only fires when the default sink is the BT device; switches back ~5s after
 -- the stream closes. Requires hfp_ag in bluez5.roles (50-bluez-config.lua).
 bluetooth_policy.policy["media-role.applications"] = {

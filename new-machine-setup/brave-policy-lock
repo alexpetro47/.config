@@ -1,25 +1,27 @@
 #!/bin/sh
-# Lock Brave's managed site blocklist against casual `sudo nvim`: the file is immutable
-# (chattr +i), its directory is a read-only bind mount over itself, and a root systemd
-# path unit + 1-minute timer put both back if either is undone.
+# Lock Brave's and Chrome's managed site blocklist against casual `sudo nvim`: the file is
+# immutable (chattr +i), its directory is a read-only bind mount over itself, and a root
+# systemd path unit + 1-minute timer put both back if either is undone.
 #   sudo brave-policy-lock install   copy the list + this script into place, enable units
 #   brave-policy-lock                enforce once (what the units run, as root)
 # To change the list on purpose: edit brave-block-sites.json in this repo, rerun install.
 set -eu
 
-DIR=/etc/brave/policies/managed
-LIVE=$DIR/block-sites.json
+# Brave, Chrome. Both read the same URLBlocklist policy format.
+DIRS="/etc/brave/policies/managed /etc/opt/chrome/policies/managed"
 GOLDEN=/usr/local/share/brave-policy/block-sites.json
 SELF=/usr/local/sbin/brave-policy-lock
 UNITS=/etc/systemd/system
 
 is_immutable() { [ -e "$1" ] && lsattr -d "$1" 2>/dev/null | cut -c5 | grep -q i; }
-# Top of the mount stack at $DIR, empty when nothing is mounted there.
-mount_opts() { findmnt -n --mountpoint "$DIR" -o OPTIONS 2>/dev/null | tail -n1; }
+# Top of the mount stack at $1, empty when nothing is mounted there.
+mount_opts() { findmnt -n --mountpoint "$1" -o OPTIONS 2>/dev/null | tail -n1; }
 
-enforce() {
+enforce_dir() {
+    DIR=$1
+    LIVE=$DIR/block-sites.json
     if ! cmp -s "$GOLDEN" "$LIVE"; then
-        while [ -n "$(mount_opts)" ]; do umount "$DIR"; done
+        while [ -n "$(mount_opts "$DIR")" ]; do umount "$DIR"; done
         mkdir -p "$DIR"
         chattr -i "$LIVE" 2>/dev/null || true
         install -m 644 "$GOLDEN" "$LIVE"
@@ -27,17 +29,19 @@ enforce() {
     fi
     # Only touch what's off: every chattr fires the path unit again, so a no-op run must stay silent.
     is_immutable "$LIVE" || chattr +i "$LIVE"
-    case "$(mount_opts)" in
+    case "$(mount_opts "$DIR")" in
         ro*) ;;
         "") mount --bind "$DIR" "$DIR" && mount -o remount,bind,ro "$DIR" ;;
         *) mount -o remount,bind,ro "$DIR" ;;
     esac
 }
 
+enforce() { for d in $DIRS; do enforce_dir "$d"; done; }
+
 install_all() {
     src=$(readlink -f "$0")
     list=$(dirname "$src")/brave-block-sites.json
-    # Brave silently ignores the whole policy file if it isn't valid JSON.
+    # Browsers silently ignore the whole policy file if it isn't valid JSON.
     jq -e '.URLBlocklist | length > 0' "$list" >/dev/null || { echo "invalid $list" >&2; exit 1; }
 
     mkdir -p "$(dirname "$GOLDEN")"
@@ -48,27 +52,21 @@ install_all() {
 
     cat > "$UNITS/brave-policy-lock.service" <<EOF
 [Unit]
-Description=Restore and lock Brave managed site blocklist
+Description=Restore and lock Brave/Chrome managed site blocklist
 
 [Service]
 Type=oneshot
 ExecStart=$SELF
 EOF
-    cat > "$UNITS/brave-policy-lock.path" <<EOF
-[Unit]
-Description=Watch Brave managed site blocklist
-
-[Path]
-PathChanged=$LIVE
-PathChanged=$GOLDEN
-
-[Install]
-WantedBy=multi-user.target
-EOF
+    {
+        printf '[Unit]\nDescription=Watch Brave/Chrome managed site blocklist\n\n[Path]\n'
+        for d in $DIRS; do echo "PathChanged=$d/block-sites.json"; done
+        printf 'PathChanged=%s\n\n[Install]\nWantedBy=multi-user.target\n' "$GOLDEN"
+    } > "$UNITS/brave-policy-lock.path"
     # Catches what inotify can't see, like a umount of the read-only bind.
     cat > "$UNITS/brave-policy-lock.timer" <<EOF
 [Unit]
-Description=Periodically re-lock Brave managed site blocklist
+Description=Periodically re-lock Brave/Chrome managed site blocklist
 
 [Timer]
 OnBootSec=10s
@@ -80,6 +78,8 @@ WantedBy=timers.target
 EOF
     systemctl daemon-reload
     systemctl enable --now brave-policy-lock.path brave-policy-lock.timer
+    # Pick up the new PathChanged lines if the path unit was already running.
+    systemctl restart brave-policy-lock.path
     enforce
 }
 
