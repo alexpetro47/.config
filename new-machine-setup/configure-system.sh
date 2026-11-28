@@ -242,6 +242,23 @@ fi
 # =============================================================================
 log ""
 log "Verification:"
+# =============================================================================
+# CLAUDE IN CHROME ON BY DEFAULT
+# =============================================================================
+# ~/.claude.json is Claude Code's state file (not tracked), created on first `claude` run.
+if [ -f "$HOME/.claude.json" ]; then
+    if [ "$(jq '.claudeInChromeDefaultEnabled // false' "$HOME/.claude.json")" = "true" ]; then
+        log "Claude in Chrome already on by default"
+    else
+        TMP=$(mktemp)
+        jq '.claudeInChromeDefaultEnabled = true' "$HOME/.claude.json" > "$TMP" && cat "$TMP" > "$HOME/.claude.json"
+        rm -f "$TMP"
+        log "Claude in Chrome on by default"
+    fi
+else
+    log "~/.claude.json missing - run claude once, then re-run to turn on Claude in Chrome"
+fi
+
 log "  OpenGL: $(glxinfo 2>/dev/null | grep 'OpenGL renderer' | cut -d: -f2 | xargs || echo 'N/A')"
 log "  Audio:  $(pactl info 2>/dev/null | grep 'Server Name' | cut -d: -f2 | xargs || echo 'N/A')"
 log "  Network: $(nmcli device status 2>/dev/null | head -2 | tail -1 || echo 'N/A')"

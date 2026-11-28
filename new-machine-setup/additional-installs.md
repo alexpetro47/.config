@@ -35,6 +35,11 @@ Clef autofill Brave extension (Alt+Shift+A) - one-time manual load; `link-config
 2. `brave://extensions/shortcuts` → Clef autofill → set Alt+Shift+A if it isn't already
 3. Profile values: bws secrets named `AUTOFILL_<FIELD>` (e.g. `AUTOFILL_EMAIL`, `AUTOFILL_PHONE`)
 
+Claude in Chrome (full browser access for Claude Code) - one-time manual setup; `configure-system.sh` turns it on by default in `~/.claude.json`, `~/.claude/settings.json` allows `mcp__claude-in-chrome`
+1. Chrome Web Store → install "Claude" (extension id `fcoeoabgfenejglbffodgkkbkcdhcgfn`), sign in with the Claude account
+2. Run `claude` once and `/chrome` - writes the native host `~/.config/google-chrome/NativeMessagingHosts/com.anthropic.claude_code_browser_extension.json`
+3. Extension → Settings → Permissions → site access "On all sites", permission mode "Act without asking" (stored in the extension, so it can't be scripted)
+
 ## Gaming
 
 Opt-in: `GAMING=1 ./install-packages.sh`, or `./gaming-setup.sh` alone. Installs gamemode, Flatpak Steam + ProtonUp-Qt + MangoHud layer, the perf-mode root helper (`Alt+Shift+o`), and the ntsync module.

@@ -1,0 +1,70 @@
+#!/bin/bash
+# deskctl - drive the X11 desktop for an agent: screenshot, then click/type/key.
+# Coordinates are in SCREENSHOT pixels (the image `deskctl shot` wrote); they are
+# scaled to real screen pixels here, so the agent never does the math.
+set -euo pipefail
+
+SHOT_W=1280 # agent image readers downscale big images; fix the width so scale is known
+SHOT="${DESKCTL_SHOT:-${XDG_RUNTIME_DIR:-/tmp}/deskctl-shot.png}"
+
+screen_w() { xdpyinfo | awk '/dimensions:/ {split($2, d, "x"); print d[1]; exit}'; }
+# X window id of i3's focused window (xdotool getactivewindow can be stale under i3)
+focused() { i3-msg -t get_tree | jq -r '.. | select(.focused? == true) | .window // empty'; }
+# screenshot x/y -> screen x/y
+sx() { awk -v v="$1" -v s="$(screen_w)" -v w="$SHOT_W" 'BEGIN {printf "%d", v * s / w + 0.5}'; }
+
+usage() {
+    cat <<'EOF'
+deskctl shot [file]            full-screen screenshot (1280 wide), prints path
+deskctl shot-window [file]     screenshot of the focused window only, prints path
+deskctl click X Y [1|2|3]      click at screenshot coords (1 left, 2 middle, 3 right)
+deskctl dclick X Y             double left-click
+deskctl move X Y               move pointer
+deskctl drag X1 Y1 X2 Y2       left-drag
+deskctl scroll up|down [N]     scroll N notches (default 3) at the pointer
+deskctl type TEXT              type text into the focused window
+deskctl key KEYS...            xdotool key names, e.g. ctrl+l Return super+2
+deskctl windows                list i3 windows: con_id, workspace, class, title
+deskctl focus CON_ID|CLASS     focus an i3 window by con_id or by class (regex)
+deskctl active                 focused window class and title
+EOF
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+    shot)
+        out="${1:-$SHOT}"
+        import -silent -window root -resize "${SHOT_W}x" "$out"
+        echo "$out" ;;
+    shot-window)
+        # window shots are not scaled to SHOT_W, so click with screen coords from `active`
+        out="${1:-${SHOT%.png}-window.png}"
+        import -silent -window "$(focused)" "$out"
+        echo "$out" ;;
+    click)  xdotool mousemove "$(sx "$1")" "$(sx "$2")" click "${3:-1}" ;;
+    dclick) xdotool mousemove "$(sx "$1")" "$(sx "$2")" click --repeat 2 --delay 80 1 ;;
+    move)   xdotool mousemove "$(sx "$1")" "$(sx "$2")" ;;
+    drag)
+        xdotool mousemove "$(sx "$1")" "$(sx "$2")" mousedown 1 \
+            mousemove --sync "$(sx "$3")" "$(sx "$4")" mouseup 1 ;;
+    scroll)
+        case "${1:-}" in up) b=4 ;; down) b=5 ;; *) usage >&2; exit 2 ;; esac
+        xdotool click --repeat "${2:-3}" --delay 40 "$b" ;;
+    type)   xdotool type --delay 12 -- "$*" ;;
+    key)    xdotool key --delay 40 -- "$@" ;;
+    windows)
+        i3-msg -t get_tree | jq -r '
+            recurse(.nodes[]?, .floating_nodes[]?) | select(.type == "workspace") as $ws
+            | $ws | recurse(.nodes[]?, .floating_nodes[]?)
+            | select(.window != null)
+            | [.id, $ws.name, (.window_properties.class // ""), (.name // "")] | @tsv' ;;
+    focus)
+        if [[ "$1" =~ ^[0-9]+$ ]]; then i3-msg -q "[con_id=$1] focus"
+        else i3-msg -q "[class=\"(?i)$1\"] focus"; fi ;;
+    active)
+        w=$(focused)
+        printf '%s\t%s\t%s\n' "$(xprop -id "$w" WM_CLASS | sed 's/.*= //')" \
+            "$(xdotool getwindowname "$w")" "$(xdotool getwindowgeometry "$w" | tr -s '\n ' ' ')" ;;
+    ""|-h|--help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

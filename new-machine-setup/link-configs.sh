@@ -194,6 +194,11 @@ if [ -f "$CONFIG_DIR/new-machine-setup/airpods-toggle" ]; then
     _link_config "$CONFIG_DIR/new-machine-setup/airpods-toggle" "$HOME/.local/bin/airpods-toggle"
 fi
 
+# deskctl (agent desktop control: screenshot + scaled xdotool)
+if [ -f "$CONFIG_DIR/new-machine-setup/deskctl" ]; then
+    _link_config "$CONFIG_DIR/new-machine-setup/deskctl" "$HOME/.local/bin/deskctl"
+fi
+
 # Picom compositor toggle
 if [ -f "$CONFIG_DIR/new-machine-setup/picom-toggle" ]; then
     _link_config "$CONFIG_DIR/new-machine-setup/picom-toggle" "$HOME/.local/bin/picom-toggle"
