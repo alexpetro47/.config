@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1200" font-family="Noto Serif Display, serif" fill="#e8e2d0">
+  <!-- The Masonic twenty-four inch gauge: the day in three eights -->
+  <rect width="1920" height="1200" fill="#0b0b0c"/>
+  <g fill="none" stroke-width="26" stroke-dasharray="671 1402.45">
+    <circle cx="960" cy="540" r="330" stroke="#c9a24a" transform="rotate(-90 960 540)"/>
+    <circle cx="960" cy="540" r="330" stroke="#e8e2d0" transform="rotate(30 960 540)"/>
+    <circle cx="960" cy="540" r="330" stroke="#6f6a5c" transform="rotate(150 960 540)"/>
+  </g>
+  <text x="960" y="580" font-size="120" text-anchor="middle">24</text>
+  <g font-size="42">
+    <text x="1340" y="300" fill="#c9a24a">God, and a brother</text>
+    <text x="1340" y="352" fill="#c9a24a">in need</text>
+    <text x="960" y="980" text-anchor="middle">work</text>
+    <text x="580" y="300" text-anchor="end" fill="#8a8474">rest</text>
+  </g>
+</svg>

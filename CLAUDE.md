@@ -38,6 +38,8 @@ Scripts are designed for safe re-runs:
 | `Alt+Shift+n` | Toggle focus mode (notifications) |
 | `Alt+Shift+b` | Toggle polybar |
 | `Alt+Ctrl+t` | Toggle light/dark theme (`toggle-theme`: tinty → kitty/tmux/zsh/polybar/i3, GTK + portal color-scheme → Brave/Chrome set to "Device", Claude Code `theme`) |
+| `Alt+Ctrl+s` | Toggle screensaver-only (`lion-wallpaper saver`: empty i3 workspace `saver` with polybar hidden, so nothing covers the clip montage; again returns to the previous workspace). The montage itself autostarts with i3 behind every window; its clips are pinned in `new-machine-setup/lion-wallpaper-clips.txt` (`lion-wallpaper find` adds new ones, `fetch` downloads them to `~/.local/share/lion-wallpaper`) |
+| `Alt+Ctrl+c` | Toggle CRT tube look (`crt-toggle`: picom window shader `picom/crt.glsl` warps every window in screen space into one convex screen, plus scanlines, rolling glow, flicker, grain, sparks. Switches picom to the `glx` backend while on, back to `egl` when off; picom redraws every frame while on) |
 | `Super+Ctrl+v` | Toggle screen recording (zenity setup: full screen/region via slop, fps, optional system audio; ffmpeg → ~/Downloads, polybar dot while recording) |
 | `Alt+l` | Toggle lid suspend (stay awake when closed) |
 | `Alt+Shift+a` (Brave) | Clef autofill: Brave extension `clef-autofill/extension` sends the page's empty fields to native host `new-machine-setup/clef-autofill`; Cloudflare Clef matches each to an `AUTOFILL_*` bws key name (never sees values), host returns values, extension types them. Never submits, skips checkboxes/passwords. `~/.cache/clef-autofill/fake-profile.json` overrides bws for testing; log `~/.cache/clef-autofill.log` |
@@ -45,7 +47,7 @@ Scripts are designed for safe re-runs:
 | `Alt+Shift+p` | Toggle picom compositor |
 | `Alt+Shift+o` | Toggle perf mode (gaming) vs work mode (battery): `platform_profile` + CPU EPP via root helper `/usr/local/sbin/perf-mode-apply` (sudoers NOPASSWD, installed by `gaming-setup.sh` / `GAMING=1`), picom off in perf. Live, no reboot. Polybar speedometer while on. TLP re-applies EPP on AC plug/unplug |
 | `Alt+Shift+s` | Toggle audio recording → split into 4 stems (Demucs) |
-| `Alt+Shift+e` | Toggle real-time note/chord detector popup (taps default sink) |
+| `Alt+Shift+e` | Type my email into the focused window (xdotool; chord detector popup binding is commented out) |
 | `Alt+Shift+m` | Toggle cava audio spectrum visualizer popup |
 | `Alt+Shift+u` | Mount SD card / press again to eject (notifies status) |
 | `Alt+Shift+x` | Capture stream → BPM/key/chord-progression/structure report popup (saved to ~/Music/analysis, opens Thunar) |
@@ -79,6 +81,15 @@ backup --dry-run    # preview repo sync
 - Reminder: `backup-reminder.timer` (daily) nags via dunst once the newest bitwarden backup is >30 days old; left-click runs it via zenity password boxes. Needs `mouse_left_click = do_action` in dunstrc. Units in `systemd/user/`, enabled by `configure-system.sh`
 - Setup: `rclone config` → create remote named `gdrive` (see `additional-installs.md`). rclone's shared Drive client_id is retired during 2026 — make your own before then or every backup path breaks
 - First run: `bw login` for Bitwarden
+
+## Daily Notes Sync
+
+`daily-notes-sync` (`new-machine-setup/daily-notes-sync`): `rclone bisync` of `~/Documents/daily_notes` ↔ `gdrive:daily_notes`, every 15 min via `daily-notes-sync.timer`.
+
+- Two-way: Drive edits come back to the laptop and show up as uncommitted git changes. GitHub stays the versioned copy; `.git/` is excluded (`rclone/daily-notes-filter.txt`), the git-ignored `*.mp4` files are included.
+- Same file edited on both sides: newer wins, the other is kept as `<name>.conflict1`.
+- New machine, or after editing the filter file: run `daily-notes-sync --resync` once. Until then every timer run aborts and sends a critical dunst notification.
+- Logs: `journalctl --user -u daily-notes-sync`. Preview: `daily-notes-sync --dry-run`.
 
 ## Tmux Sessionizer
 

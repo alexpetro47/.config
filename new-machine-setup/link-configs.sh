@@ -119,6 +119,11 @@ if [ -f "$CONFIG_DIR/new-machine-setup/brave-cdp-off" ]; then
     _link_config "$CONFIG_DIR/new-machine-setup/brave-cdp-off" "$HOME/.local/bin/brave-cdp-off"
 fi
 
+# daily_notes <-> Google Drive two-way sync (run every 15 min by daily-notes-sync.timer)
+if [ -f "$CONFIG_DIR/new-machine-setup/daily-notes-sync" ]; then
+    _link_config "$CONFIG_DIR/new-machine-setup/daily-notes-sync" "$HOME/.local/bin/daily-notes-sync"
+fi
+
 # Security drift check (run monthly by security-audit.timer)
 if [ -f "$CONFIG_DIR/new-machine-setup/security-audit" ]; then
     _link_config "$CONFIG_DIR/new-machine-setup/security-audit" "$HOME/.local/bin/security-audit"
@@ -189,19 +194,29 @@ if [ -f "$CONFIG_DIR/new-machine-setup/screenshot" ]; then
     _link_config "$CONFIG_DIR/new-machine-setup/screenshot" "$HOME/.local/bin/screenshot"
 fi
 
-# AirPods Bluetooth toggle
-if [ -f "$CONFIG_DIR/new-machine-setup/airpods-toggle" ]; then
-    _link_config "$CONFIG_DIR/new-machine-setup/airpods-toggle" "$HOME/.local/bin/airpods-toggle"
-fi
-
 # deskctl (agent desktop control: screenshot + scaled xdotool)
 if [ -f "$CONFIG_DIR/new-machine-setup/deskctl" ]; then
     _link_config "$CONFIG_DIR/new-machine-setup/deskctl" "$HOME/.local/bin/deskctl"
 fi
 
+# AirPods Bluetooth toggle
+if [ -f "$CONFIG_DIR/new-machine-setup/airpods-toggle" ]; then
+    _link_config "$CONFIG_DIR/new-machine-setup/airpods-toggle" "$HOME/.local/bin/airpods-toggle"
+fi
+
 # Picom compositor toggle
 if [ -f "$CONFIG_DIR/new-machine-setup/picom-toggle" ]; then
     _link_config "$CONFIG_DIR/new-machine-setup/picom-toggle" "$HOME/.local/bin/picom-toggle"
+fi
+
+# Picom window opacity up / down
+if [ -f "$CONFIG_DIR/new-machine-setup/picom-opacity" ]; then
+    _link_config "$CONFIG_DIR/new-machine-setup/picom-opacity" "$HOME/.local/bin/picom-opacity"
+fi
+
+# CRT tube look toggle (picom window shader)
+if [ -f "$CONFIG_DIR/new-machine-setup/crt-toggle" ]; then
+    _link_config "$CONFIG_DIR/new-machine-setup/crt-toggle" "$HOME/.local/bin/crt-toggle"
 fi
 
 # Perf mode toggle (work/battery vs gaming power profile; root helper installed by gaming-setup.sh)
@@ -245,6 +260,11 @@ fi
 # Desktop sprite toggle (animated on-screen character)
 if [ -f "$CONFIG_DIR/new-machine-setup/sprite-toggle" ]; then
     _link_config "$CONFIG_DIR/new-machine-setup/sprite-toggle" "$HOME/.local/bin/sprite-toggle"
+fi
+
+# Lion wallpaper (video montage as the desktop background)
+if [ -f "$CONFIG_DIR/new-machine-setup/lion-wallpaper" ]; then
+    _link_config "$CONFIG_DIR/new-machine-setup/lion-wallpaper" "$HOME/.local/bin/lion-wallpaper"
 fi
 
 # Window ring toggle (purple light running around the focused i3 window)

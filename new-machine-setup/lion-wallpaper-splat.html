@@ -1,0 +1,393 @@
+<!doctype html>
+<!-- The page behind `lion-wallpaper splat`: one fixed set of Gaussian splats ("atoms") that holds a scene,
+     lets go into a gelatinous blob, then pulls together as the next scene, with a set camera path through
+     each scene. All of it runs through one "techno" shader (voxel snap, posterise, 128 BPM pulse, glitch
+     bands, scan plane) at a third of the screen resolution, and is a pure function of the time T, so the
+     loop can be rendered once to a video.
+     Query: scene = jesus | tiger | a splat file URL (empty cycles the built-ins), stl = URL of the statue
+     scan, at = seconds to freeze T at, render = step every frame of the loop into window.rendered. -->
+<meta charset="utf-8">
+<title>lion-wallpaper splat</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden }
+canvas { display: block; width: 100vw !important; height: 100vh !important; image-rendering: pixelated }
+body::after { content: ""; position: fixed; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .28) 0 1px, transparent 1px 3px) }
+#hud { position: fixed; left: 24px; bottom: 20px; z-index: 1; font: 14px/1 monospace;
+  letter-spacing: .14em; color: #7ff; text-shadow: 0 0 6px #0cf }
+#hud b { color: #f33 }
+</style>
+<div id="hud"></div>
+<!-- shortcut: three.js and Spark load from their CDNs on every start, vendor them next to the clips if the splat must come up offline -->
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+"@sparkjsdev/spark":"https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"}}
+</script>
+<script type="module">
+import * as THREE from "three";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { MeshSurfaceSampler } from "three/addons/math/MeshSurfaceSampler.js";
+import { PackedSplats, SparkRenderer, SplatMesh, dyno } from "@sparkjsdev/spark";
+
+const query = new URLSearchParams(location.search);
+const BPM = 128, BEAT = 60 / BPM, FPS = 30;
+// A scene holds, then morphs into the next. Two of these make the loop: 288 beats (135 s), which every
+// cycle in the piece divides (stride 4, scan 8, glitch 16 and 32, treadmill 24), so its end meets its start.
+const HOLD = 124 * BEAT, MORPH = 20 * BEAT, LOOP = 2 * (HOLD + MORPH);
+const ATOMS = 200000;  // every built-in scene places exactly this many
+const VOXEL = 0.02;  // a scene may set its own, finer
+const WRAP = 12;  // the bamboo treadmill: comes round every 24 beats, the pace of the tiger's stance foot
+const GROUND = -0.76;
+
+// Seeded (mulberry32): the scenes come out the same on every run, so a rendered loop can be reproduced
+let seed = 20261121;
+const random = () => {
+  seed = seed + 0x6D2B79F5 | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+};
+const span = (low, high) => low + random() * (high - low);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.01, 1000);
+const renderer = new THREE.WebGLRenderer();
+renderer.setPixelRatio(devicePixelRatio / 3);  // the pixel-art grain: every canvas pixel covers 3x3 on the screen
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+// A render waits for each frame's depth sort itself; live, Spark sorts in the background
+const spark = new SparkRenderer({ renderer, autoUpdate: !query.has("render") });
+scene.add(spark);
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const center = new THREE.Vector3(), color = new THREE.Color(), quaternion = new THREE.Quaternion();
+const scales = new THREE.Vector3().setScalar(VOXEL * 0.45);
+const put = (packed, index, x, y, z, r, g, b) =>
+  packed.setSplat(index, center.set(x, y, z), scales, quaternion, 1, color.setRGB(r, g, b));
+const path = (points) => new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point)));
+
+// The shader's clock is in beats: whole numbers of them survive 32-bit floats, so the loop's end meets its start exactly
+const beats = dyno.dynoFloat(0), morph = dyno.dynoFloat(0);
+
+/**
+ * Run mesh through the techno shader. Atom i sits at its place in the mesh's own splats while morph is 0,
+ * at splat i of `other` while morph is 1, and in the gel on the way. Atoms from index scroll[0] (own) and
+ * scroll[1] (other) ride the treadmill, and voxel gives each end's grid. mid and half give the y range the
+ * scan plane sweeps.
+ */
+function techno(mesh, { other, scroll = [1e9, 1e9], voxel = [VOXEL, VOXEL], mid = 0.3, half = 1.4 }) {
+  mesh.objectModifier = dyno.dynoBlock({ gsplat: dyno.Gsplat }, { gsplat: dyno.Gsplat }, ({ gsplat }) => ({
+    gsplat: new dyno.Dyno({
+      inTypes: { gsplat: dyno.Gsplat, other: dyno.Gsplat, beat: "float", morph: "float", scrollA: "int", scrollB: "int",
+                 voxelA: "float", voxelB: "float", mid: "float", half: "float" },
+      outTypes: { gsplat: dyno.Gsplat },
+      globals: () => [dyno.unindent(`
+        float technoHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+        // per atom, from its index: integer maths, since a float sine repeats over 200000 indices
+        float technoRand(int index, uint salt) {
+          uint x = uint(index) * 747796405u + salt * 2891336453u + 1u;
+          x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+          return float(((x >> 22u) ^ x) >> 8u) / 16777216.;
+        }
+        // treadmill: slides past and re-enters on the far side; a carries the fade at the two edges
+        vec4 technoScroll(vec3 p, float beat) {
+          p.x = mod(p.x - beat * ${(WRAP / 24).toFixed(4)} + ${WRAP / 2}., ${WRAP}.) - ${WRAP / 2}.;
+          return vec4(p, smoothstep(0., 0.8, ${WRAP / 2}. - abs(p.x)));
+        }
+        // the gel: the smooth union of four drifting spheres that all hold the origin, as a distance along d
+        float technoGel(vec3 d, float t) {
+          float sum = 0.;
+          for (int k = 0; k < 4; k++) {
+            float f = float(k);
+            vec3 lobe = 0.38 * vec3(sin(t * 0.7 + f * 1.7), 0.7 * sin(t * 0.9 + f * 2.3), cos(t * 0.6 + f * 2.9));
+            float radius = 0.66 + 0.06 * sin(t * 1.1 + f);  // always more than the lobe's own distance out
+            float toward = dot(d, lobe);
+            sum += exp(10. * (toward + sqrt(toward * toward + radius * radius - dot(lobe, lobe))));
+          }
+          return log(sum) / 10. * (1. + 0.07 * sin(d.x * 5. + t * 2.) * sin(d.y * 4. - t * 1.5) + 0.05 * sin(d.z * 7. + t * 2.6));
+        }
+      `)],
+      statements: ({ inputs, outputs }) => dyno.unindentLines(`
+        ${outputs.gsplat} = ${inputs.gsplat};
+        int index = ${inputs.gsplat}.index;
+        float beat = ${inputs.beat}, t = beat * ${BEAT};
+        float m = ${inputs.morph};
+        float g = mix(${inputs.voxelA}, ${inputs.voxelB}, m);
+        vec3 pa = ${inputs.gsplat}.center, pb = ${inputs.other}.center;
+        vec4 ca = ${inputs.gsplat}.rgba, cb = ${inputs.other}.rgba;
+        if (index >= ${inputs.scrollA}) { vec4 s = technoScroll(pa, beat); pa = s.xyz; ca.a *= s.w; }
+        if (index >= ${inputs.scrollB}) { vec4 s = technoScroll(pb, beat); pb = s.xyz; cb.a *= s.w; }
+
+        // each atom lets go of A, hangs in the gel, then gathers into B: A melts from the top down and
+        // B builds from the ground up (and the other way round when morph runs back from 1 to 0)
+        float own = technoRand(index, 1u);
+        float leave = 0.15 * (1. - clamp((pa.y + 1.) / 3., 0., 1.)) + 0.05 * own;
+        float arrive = 0.15 * clamp((pb.y + 1.) / 3., 0., 1.) + 0.05 * own;
+        float release = smoothstep(leave, leave + 0.2, m);
+        float gather = smoothstep(0.6 + arrive, 0.8 + arrive, m);
+        float gel = release * (1. - gather);
+        float up = technoRand(index, 2u) * 2. - 1., around = technoRand(index, 3u) * 6.28319;
+        vec3 d = vec3(sqrt(1. - up * up) * cos(around), up, sqrt(1. - up * up) * sin(around));
+        // most atoms on the skin, a third of them inside
+        float depth = technoRand(index, 4u) < 0.67 ? 1. : pow(technoRand(index, 5u), 0.333);
+        vec3 blob = vec3(0., 0.25, 0.) + d * technoGel(d, t) * depth;
+        vec3 p = mix(mix(pa, blob, release), pb, gather);
+        p.y -= 0.3 * sin(3.14159 * release) * (1. - gather) + 0.3 * sin(3.14159 * gather);  // it sags on the way
+        float lit = 0.35 + 0.65 * max(0., dot(d, vec3(-0.44, 0.76, 0.48)));
+        // teal marbled with magenta, drifting; a little of both scenes' colours shows through
+        vec3 tint = mix(vec3(0.1, 0.9, 0.75), vec3(0.9, 0.2, 0.8), smoothstep(-0.3, 0.8, sin(dot(d, vec3(2., 3., 1.)) + t * 1.3)));
+        vec4 jelly = vec4(mix(0.5 * (ca.rgb + cb.rgb), tint, 0.6) * lit, 0.5);
+        vec4 c = mix(mix(ca, jelly, release), cb, gather);
+
+        float kick = exp(-5. * fract(beat));
+        // glitch: on some half-beats a few horizontal bands slip sideways
+        float band = floor(p.y / (g * 6.));
+        float tick = mod(floor(beat * 2.), 64.);
+        float slip = step(0.9, technoHash(vec3(band, tick, 1.)));
+        p.x += slip * (technoHash(vec3(band, tick, 2.)) - 0.5) * g * 20.;
+        float cell = g * mix(1., 0.5, gel);  // finer in the gel, so it reads as soft
+        vec3 v = floor(p / cell);
+        p = (v + 0.5) * cell;
+        c.rgb = floor(c.rgb * 5. + 0.2 + 0.6 * technoHash(v)) / 5.;  // 5 levels a channel, dithered per voxel
+        float sweep = ${inputs.mid} + (fract(beat / 8.) * 2.4 - 1.2) * ${inputs.half};
+        c.rgb += exp(-abs(p.y - sweep) / (g * 1.5)) * vec3(0.1, 0.7, 0.9);
+        c.rgb *= 1. + 0.35 * kick;
+        c.a *= step(0.04, technoHash(v + mod(floor(beat * 4.), 64.)));  // dropout
+        ${outputs.gsplat}.center = p;
+        ${outputs.gsplat}.scales = vec3(g * 0.45 * (1. + 0.2 * kick + 0.6 * gel));
+        ${outputs.gsplat}.rgba = c;
+      `),
+    }).apply({
+      gsplat, beat: beats, morph,
+      other: other ? dyno.readPackedSplat(other.dyno, dyno.splitGsplat(gsplat).outputs.index) : gsplat,
+      scrollA: dyno.dynoInt(scroll[0]), scrollB: dyno.dynoInt(scroll[1]),
+      voxelA: dyno.dynoFloat(voxel[0]), voxelB: dyno.dynoFloat(voxel[1]), mid: dyno.dynoFloat(mid), half: dyno.dynoFloat(half),
+    }).gsplat,
+  }));
+  mesh.updateGenerator();
+  return mesh;
+}
+
+// Where the head is in this one scan, once it is centred and 2 units tall
+const HALO = { x: 0.19, y: 0.68, z: -0.1, radius: 0.19 };
+
+/** Michelangelo's Risen Christ (plaster cast scan, Statens Museum for Kunst, public domain), sampled into atoms. */
+async function jesus() {
+  const geometry = await new STLLoader().loadAsync(query.get("stl"));
+  geometry.computeBoundingBox();
+  const size = geometry.boundingBox.getSize(new THREE.Vector3());
+  if (size.z > size.y && size.z > size.x) geometry.rotateX(-Math.PI / 2);  // the scan stands along z
+  else if (size.x > size.y) geometry.rotateZ(Math.PI / 2);
+  geometry.center();
+  geometry.computeBoundingBox();
+  geometry.scale(...size.setScalar(2 / geometry.boundingBox.getSize(size).y));
+  const sampler = new MeshSurfaceSampler(new THREE.Mesh(geometry)).setRandomGenerator(random).build();
+
+  // Shuffled places, so atoms that are neighbours here scatter across the next scene
+  const order = Uint32Array.from({ length: ATOMS }, (_, i) => i);
+  for (let i = ATOMS - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  const packed = new PackedSplats();
+  let placed = 0;
+  for (let line = -3; line <= 3; line += 0.5) {  // floor grid
+    for (let along = -3; along <= 3; along += 0.03) {
+      put(packed, order[placed++], along, -1, line, 0, 0.8, 1);
+      put(packed, order[placed++], line, -1, along, 1, 0, 0.8);
+    }
+  }
+  for (let i = 0; i < 5000; i++) {  // halo
+    const angle = random() * Math.PI * 2, radius = HALO.radius + span(-0.015, 0.015);
+    put(packed, order[placed++], HALO.x + radius * Math.cos(angle), HALO.y + radius * Math.sin(angle), HALO.z, 1, 0.8, 0.2);
+  }
+  const at = new THREE.Vector3(), normal = new THREE.Vector3();
+  const key = new THREE.Vector3(-0.5, 0.6, 0.6).normalize(), fill = new THREE.Vector3(0.7, 0.1, -0.6).normalize();
+  while (placed < ATOMS) {
+    sampler.sample(at, normal);
+    // baked light, so the form survives the flat splat colours: gold key, blue fill
+    const gold = Math.max(0, normal.dot(key)), blue = 0.8 * Math.max(0, normal.dot(fill));
+    put(packed, order[placed++], at.x, at.y, at.z,
+        0.05 + gold + 0.1 * blue, 0.05 + 0.78 * gold + 0.3 * blue, 0.1 + 0.35 * gold + blue);
+  }
+  // the statue faces +z: up off the floor grid, in past the torso to the face, back out to the whole figure
+  return { label: "CHRISTUS", packed, scroll: ATOMS, voxel: 0.014,
+           eye: path([[0.8, -0.92, 2.4], [1.2, -0.3, 1.5], [0.7, 0.2, 1.0], [0.45, 0.72, 0.7], [-0.5, 0.6, 1.7], [0, 0.15, 3.3]]),
+           look: path([[0, -0.8, 0], [0, -0.3, 0], [0.05, 0.25, 0], [0.19, 0.66, 0], [0.1, 0.5, 0], [0, 0.05, 0]]) };
+}
+
+/** Procedural, not a capture: a blue tiger of ellipsoid point clouds walking a bamboo treadmill. */
+function tiger() {
+  const BLUE = [0.05, 0.4, 1], NAVY = [0, 0.03, 0.15], PALE = [0.7, 0.9, 1], GOLD = [1, 0.8, 0.1];
+  const light = new THREE.Vector3(0.3, 0.8, 0.5).normalize(), normal = new THREE.Vector3();
+  const points = [];  // part, x, y, z, r, g, b: positions are in the part's own frame
+  const blob = (part, [cx, cy, cz], [rx, ry, rz], count, paint) => {
+    for (let i = 0; i < count; i++) {
+      const up = span(-1, 1), around = span(0, Math.PI * 2), flat = Math.sqrt(1 - up * up);
+      normal.set(flat * Math.cos(around), up, flat * Math.sin(around));
+      const at = [cx + rx * normal.x, cy + ry * normal.y, cz + rz * normal.z];
+      const lit = 0.3 + 0.7 * Math.max(0, normal.dot(light));
+      points.push(part, ...at, ...paint(at, normal).map((channel) => channel * lit));
+    }
+  };
+  // stripes across one axis, wobbled so they are not rings; pale underneath
+  const fur = (axis, rate) => (at, normal) => normal.y < -0.55 ? PALE
+    : Math.sin(at[axis] * rate + 1.2 * Math.sin(at[1] * 9 + at[2] * 7)) > 0.45 ? NAVY : BLUE;
+  const plain = (colour) => () => colour;
+
+  blob(0, [0, 0, 0], [0.62, 0.24, 0.2], 3000, fur(0, 30));  // torso
+  blob(0, [0.38, 0.03, 0], [0.28, 0.27, 0.22], 1500, fur(0, 30));  // chest
+  blob(0, [-0.42, 0, 0], [0.26, 0.25, 0.21], 1300, fur(0, 30));  // hip
+  blob(1, [0.1, 0.03, 0], [0.2, 0.18, 0.16], 800, fur(0, 30));  // neck
+  blob(1, [0.32, 0.1, 0], [0.19, 0.17, 0.17], 1100, fur(2, 26));  // head
+  blob(1, [0.48, 0.04, 0], [0.1, 0.08, 0.09], 400, plain(PALE));  // muzzle
+  blob(1, [0.58, 0.06, 0], [0.025, 0.025, 0.03], 50, plain(NAVY));  // nose
+  for (const side of [-1, 1]) {
+    blob(1, [0.27, 0.26, 0.11 * side], [0.05, 0.07, 0.05], 150, plain(BLUE));  // ear
+    blob(1, [0.46, 0.15, 0.09 * side], [0.03, 0.03, 0.03], 60, plain(GOLD));  // eye
+  }
+  // x, z and place in the stride of each leg: hind, then the fore on the same side, then the other side
+  const LEGS = [[-0.45, 0.13, 0], [0.42, 0.13, 0.25], [-0.45, -0.13, 0.5], [0.42, -0.13, 0.75]];
+  LEGS.forEach((leg, i) => {
+    blob(2 + i, [0, -0.15, 0], [0.09, 0.21, 0.08], 700, fur(1, 36));
+    blob(6 + i, [0, -0.15, 0], [0.055, 0.18, 0.055], 450, fur(1, 36));
+    blob(6 + i, [0.04, -0.32, 0], [0.085, 0.04, 0.065], 200, plain(PALE));  // paw
+  });
+  for (let k = 0; k < 8; k++) blob(10 + k, [-0.06, 0, 0], [0.075, 0.04 - 0.002 * k, 0.04 - 0.002 * k], 180, k === 7 ? plain(NAVY) : fur(0, 60));
+
+  const matrices = Array.from({ length: 18 }, () => new THREE.Matrix4());
+  const euler = new THREE.Euler();
+  const packed = new PackedSplats();
+  const frame = (T) => {
+    const stride = T / BEAT / 4 * Math.PI * 2;  // one stride every 4 beats
+    const body = matrices[0].makeTranslation(0, 0.012 * Math.sin(stride * 2), 0);
+    matrices[1].makeRotationZ(0.05 * Math.sin(stride * 2 + 1)).setPosition(0.58, 0.08, 0).premultiply(body);
+    LEGS.forEach(([x, z, place], i) => {
+      const swing = stride + place * Math.PI * 2;
+      matrices[2 + i].makeRotationZ(0.48 * Math.sin(swing)).setPosition(x, -0.08, z).premultiply(body);
+      // the lower leg folds back while the leg swings forward, which lifts the paw
+      matrices[6 + i].makeRotationZ(-0.7 * Math.max(0, Math.cos(swing))).setPosition(0, -0.3, 0).premultiply(matrices[2 + i]);
+    });
+    let parent = body;
+    for (let k = 0; k < 8; k++) {  // tail: hangs back and down, curls up toward the tip, sways
+      euler.set(0, 0.25 * Math.sin(stride / 2 + k * 0.6), k ? -0.2 : 0.7);
+      parent = matrices[10 + k].makeRotationFromEuler(euler).setPosition(k ? -0.11 : -0.64, k ? 0 : 0.05, 0).premultiply(parent);
+    }
+    for (let i = 0, j = 0; j < points.length; i++, j += 7) {
+      center.set(points[j + 1], points[j + 2], points[j + 3]).applyMatrix4(matrices[points[j]]);
+      packed.setSplat(i, center, scales, quaternion, 1, color.setRGB(points[j + 4], points[j + 5], points[j + 6]));
+    }
+    packed.needsUpdate = true;
+  };
+  frame(0);
+
+  // The rest of the atoms are the wood, which rides the treadmill. Farther back is darker and bluer.
+  let placed = points.length / 7;
+  const wood = placed;
+  const grow = (x, y, z, r, g, b) => {
+    const near = THREE.MathUtils.clamp((z + 3.6) / 3.6, 0.2, 1);
+    put(packed, placed++, x, y, z, THREE.MathUtils.lerp(0.01, r, near), THREE.MathUtils.lerp(0.06, g, near), THREE.MathUtils.lerp(0.16, b, near));
+  };
+  for (let i = 0; i < 50000; i++) {  // ground
+    const shade = span(0.4, 1.6);
+    grow(span(-WRAP / 2, WRAP / 2), GROUND - random() * 0.02, span(-3.6, 1.8), 0.02 * shade, 0.12 * shade, 0.12 * shade);
+  }
+  for (let i = 0; i < 160; i++) grow(span(-WRAP / 2, WRAP / 2), span(-0.5, 2), span(-3, 1.4), 0.8, 1, 0.6);  // fireflies
+  for (let stalk = 0; placed < ATOMS; stalk++) {
+    // a clear lane for the tiger, and only one stalk in ten between it and the camera
+    const x = span(-WRAP / 2, WRAP / 2), z = stalk % 10 ? span(-3.4, -0.55) : span(0.6, 1.4);
+    const height = span(2.6, 3.6), radius = span(0.03, 0.05), lean = span(-0.05, 0.05);
+    for (let i = 0; i < 600 && placed < ATOMS; i++) {
+      const rise = random() * height, angle = span(0, Math.PI * 2);
+      const lit = 0.4 + 0.6 * Math.max(0, Math.cos(angle - 0.8));
+      const node = rise / 0.32 % 1 < 0.08;
+      grow(x + lean * rise + radius * Math.cos(angle), GROUND + rise, z + radius * Math.sin(angle),
+           (node ? 0.02 : 0.1) * lit, (node ? 0.2 : 0.75) * lit, (node ? 0.15 : 0.45) * lit);
+    }
+    for (let i = 0, rise, reach, shade; i < 240 && placed < ATOMS; i++) {  // leaves, in six clusters
+      if (i % 40 === 0) [rise, reach, shade] = [span(1, height), span(-0.3, 0.3), span(0.5, 1)];
+      grow(x + lean * rise + reach + span(-0.25, 0.25), GROUND + rise + span(-0.05, 0.05), z + span(-0.1, 0.1),
+           0.3 * shade, shade, 0.6 * shade);
+    }
+  }
+  // out from among the stalks, alongside the tiger, across its front, then up over the canopy
+  return { label: "TIGRIS", packed, scroll: wood, voxel: VOXEL, frame,
+           eye: path([[-2.2, 0.0, -1.2], [-2.4, 0.1, 1.6], [0, 0.2, 2.9], [2.2, 0.0, 1.8], [2.6, -0.2, 0.3], [1.8, 1.6, 2.2], [0.4, 3.6, 2.6]]),
+           look: path([[0, 0, 0], [0, 0, 0], [0, 0.05, 0], [0.3, 0, 0], [0.5, -0.1, 0], [0, 0, 0], [0, 0.2, 0]]) };
+}
+
+/** Any splat file, through the same shader on a plain orbit: its own count of atoms, so it stays out of the morph. */
+async function external(url) {
+  const mesh = new SplatMesh({ url });
+  mesh.quaternion.set(1, 0, 0, 0);  // splat captures are y-down, three.js is y-up
+  await mesh.initialized;
+  // shortcut: sized from the whole bounding box, so stray far-off splats make the voxels coarse; crop the file if it comes out blocky
+  const box = mesh.getBoundingBox(), height = box.max.y - box.min.y;
+  techno(mesh, { voxel: [height / 96, height / 96], mid: (box.max.y + box.min.y) / 2, half: height / 2 });
+  const orbit = path([[0, 0, 3], [3, 0, 0], [0, 0, -3], [-3, 0, 0], [0, 0, 3]]);
+  return { label: decodeURIComponent(url.split("/").pop().split(".")[0]).toUpperCase(), mesh, eye: orbit, look: path([[0, 0, 0], [0, 0, 0]]) };
+}
+
+const builders = { jesus, tiger };
+const pick = query.get("scene");
+// the two ends of the morph: both built-ins, or one scene that melts and comes back as itself
+const scenes = pick in builders ? Array(2).fill(await builders[pick]())
+  : pick ? Array(2).fill(await external(pick)) : [await jesus(), await tiger()];
+const mesh = scenes[0].mesh ?? techno(new SplatMesh({ packedSplats: scenes[0].packed }),
+                                      { other: scenes[1].packed, scroll: scenes.map((each) => each.scroll),
+                                        voxel: scenes.map((each) => each.voxel) });
+scene.add(mesh);
+
+const hud = document.getElementById("hud");
+const eye = new THREE.Vector3(), look = new THREE.Vector3(), next = new THREE.Vector3();
+const GEL_EYE = new THREE.Vector3(0, 0.5, 4.4), GEL_LOOK = new THREE.Vector3(0, 0.2, 0);
+const ease = (x) => x * x * (3 - 2 * x);
+const ramp = (from, to, x) => ease(THREE.MathUtils.clamp((x - from) / (to - from), 0, 1));
+const two = (n) => String(Math.floor(n)).padStart(2, "0");
+
+/** Pose everything for time T (seconds into the loop). Nothing else moves the piece. */
+function pose(T) {
+  const turn = Math.floor(T / (HOLD + MORPH)) % 2, local = T % (HOLD + MORPH);
+  const phase = scenes[0].mesh ? 0 : Math.max(0, (local - HOLD) / MORPH);  // 0 while the scene holds, then 0..1 through the gel
+  const from = scenes[turn], to = scenes[1 - turn];
+  beats.value = T / BEAT;
+  morph.value = turn ? 1 - phase : phase;
+  // a scene's own motion, while any of it shows
+  for (const shown of new Set(scenes.filter((each, i) => morph.value !== 1 - i))) shown.frame?.(T);
+  mesh.updateVersion();
+
+  const along = ease(Math.min(1, local / HOLD));
+  from.eye.getPoint(along, eye);
+  from.look.getPoint(along, look);
+  // through the morph: back off to frame the gel, then in to where the next path starts
+  eye.lerp(GEL_EYE, ramp(0, 0.4, phase)).lerp(to.eye.getPoint(0, next), ramp(0.6, 1, phase));
+  look.lerp(GEL_LOOK, ramp(0, 0.4, phase)).lerp(to.look.getPoint(0, next), ramp(0.6, 1, phase));
+  camera.position.copy(eye);
+  camera.lookAt(look);
+  hud.innerHTML = `<b>●</b> REC  BD//${phase ? from.label + ">" + to.label : from.label}  `
+    + `00:${two(T / 60)}:${two(T % 60)}:${two(T % 1 * FPS)}  ${BPM} BPM`;
+}
+
+if (query.has("render")) {
+  // every frame of the loop as a PNG data URL, for the script to drain into ffmpeg
+  window.rendered = [];
+  for (let frame = 0; frame < Math.round(LOOP * FPS); frame++) {
+    pose(frame / FPS);
+    await spark.update({ scene, camera });
+    renderer.render(scene, camera);
+    window.rendered.push(renderer.domElement.toDataURL("image/png"));
+    while (window.rendered.length > 60) await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  window.rendered.push("done");
+} else {
+  renderer.setAnimationLoop((ms) => {
+    pose(query.has("at") ? Number(query.get("at")) : ms / 1000 % LOOP);
+    renderer.render(scene, camera);
+  });
+}
+</script>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1200" font-family="Noto Serif Display, serif" fill="#e8e2d0">
+  <!-- state-mechanics-convergence.md section 3: awareness governs mind, mind governs emotion, emotion moves the body -->
+  <rect width="1920" height="1200" fill="#0b0b0c"/>
+  <g font-size="88" text-anchor="middle">
+    <text x="960" y="270" fill="#c9a24a">awareness</text>
+    <text x="960" y="520">mind</text>
+    <text x="960" y="770">emotion</text>
+    <text x="960" y="1020">body</text>
+  </g>
+  <g stroke="#8a8474" stroke-width="5" fill="none">
+    <path d="M960 320V410M940 388L960 414L980 388"/>
+    <path d="M960 570V660M940 638L960 664L980 638"/>
+    <path d="M960 820V910M940 888L960 914L980 888"/>
+  </g>
+</svg>

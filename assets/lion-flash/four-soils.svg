@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1200" font-family="Noto Serif Display, serif" fill="#e8e2d0">
+  <!-- The sower (Matt 13:3-9, 18-23): one seed, four grounds -->
+  <rect width="1920" height="1200" fill="#0b0b0c"/>
+  <path d="M100 760H1820" stroke="#8a8474" stroke-width="5"/>
+  <g stroke="#e8e2d0" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- wayside: seed on the surface, a fowl over it -->
+    <path d="M240 610q30 -34 60 0q30 -34 60 0"/>
+    <!-- stony: a shoot with no root, bent over -->
+    <path d="M740 760v-80q4 -40 46 -30"/>
+    <!-- thorns: a shoot among them -->
+    <path d="M1180 760v-130"/>
+  </g>
+  <circle cx="300" cy="748" r="9"/>
+  <path d="M640 760l40 -44l60 20l50 -30l50 54z" fill="#55524a"/>
+  <g stroke="#8a8474" stroke-width="4" fill="none" stroke-linejoin="round">
+    <path d="M1110 760l22 -170l14 70l18 -110l16 120"/>
+    <path d="M1196 760l14 -130l18 80l16 -140l22 190"/>
+  </g>
+  <g stroke="#c9a24a" stroke-width="5" fill="#c9a24a" stroke-linecap="round">
+    <path d="M1560 760V470M1620 760V430M1680 760V470" fill="none"/>
+    <ellipse cx="1560" cy="440" rx="12" ry="36"/><ellipse cx="1620" cy="400" rx="12" ry="36"/><ellipse cx="1680" cy="440" rx="12" ry="36"/>
+  </g>
+  <g font-size="46" text-anchor="middle">
+    <text x="300" y="870">the wayside</text>
+    <text x="740" y="870">stony ground</text>
+    <text x="1180" y="870">among thorns</text>
+    <text x="1620" y="870" fill="#c9a24a">good ground</text>
+  </g>
+  <g font-size="34" font-family="Noto Serif, serif" text-anchor="middle" fill="#a39c8a">
+    <text x="300" y="930">taken away</text>
+    <text x="740" y="930">no root</text>
+    <text x="1180" y="930">choked</text>
+    <text x="1620" y="930">bears fruit, with patience</text>
+  </g>
+</svg>

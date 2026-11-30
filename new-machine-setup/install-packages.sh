@@ -378,6 +378,22 @@ else
 fi
 
 # =============================================================================
+# GROK BOT (xAI's cloud agent, desktop client - x.ai/bot)
+# =============================================================================
+# The link is the x64 .deb behind "More downloads" on x.ai/bot and serves the current release.
+# The .deb adds its own apt source, so `apt upgrade` keeps it current. First launch signs in
+# through the browser (needs a plan that includes Grok Bot).
+if ! installed grok-bot; then
+    log "Installing Grok Bot..."
+    curl -fsSLo /tmp/grok-bot.deb https://api2.cursor.sh/updates/download/stable/linux-x64/grok-bot-fb0a830618be0c54
+    sudo dpkg -i /tmp/grok-bot.deb
+    sudo apt-get install -f -y
+    rm /tmp/grok-bot.deb
+else
+    log "Grok Bot already installed"
+fi
+
+# =============================================================================
 # D2 (Diagram scripting language)
 # =============================================================================
 if ! installed d2; then
@@ -399,6 +415,22 @@ if ! installed lazygit; then
     rm /tmp/lazygit.tar.gz /tmp/lazygit
 else
     log "lazygit already installed"
+fi
+
+# =============================================================================
+# RCLONE (current)
+# =============================================================================
+# apt ships 1.60; daily-notes-sync needs bisync flags from 1.66+ (--resilient, --recover,
+# --conflict-resolve). The apt copy stays as the fallback on PATH.
+if [ ! -f "$HOME/.local/bin/rclone" ]; then
+    log "Installing current rclone..."
+    mkdir -p "$HOME/.local/bin"
+    curl -fsSLo /tmp/rclone.zip https://downloads.rclone.org/rclone-current-linux-amd64.zip
+    unzip -jo /tmp/rclone.zip '*/rclone' -d "$HOME/.local/bin"
+    chmod +x "$HOME/.local/bin/rclone"
+    rm /tmp/rclone.zip
+else
+    log "current rclone already installed"
 fi
 
 # =============================================================================

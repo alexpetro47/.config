@@ -123,12 +123,24 @@ bindsym $mod+i exec --no-startup-id ~/.local/bin/vpn-toggle
 
 # Picom compositor toggle
 bindsym $mod+Shift+p exec --no-startup-id ~/.local/bin/picom-toggle
+# Window opacity down / up, to see more or less of the wallpaper (starts picom if it is off)
+bindsym $mod+minus exec --no-startup-id ~/.local/bin/picom-opacity -5
+bindsym $mod+equal exec --no-startup-id ~/.local/bin/picom-opacity +5
+# CRT tube look on / off (picom window shader: curved screen, scanlines, flicker)
+bindsym $mod+Ctrl+c exec --no-startup-id ~/.local/bin/crt-toggle
+# Screensaver-only toggle: empty workspace, bar hidden, nothing over the lion-wallpaper montage
+bindsym $mod+Ctrl+s exec --no-startup-id ~/.local/bin/lion-wallpaper saver
+# Montage on / off: off leaves the static feh wallpaper
+bindsym $mod+Ctrl+b exec --no-startup-id ~/.local/bin/lion-wallpaper toggle
 
 # Perf mode toggle (work/battery vs gaming: platform profile + CPU EPP, picom off)
 bindsym $mod+Shift+o exec --no-startup-id ~/.local/bin/perf-mode-toggle
 
 # Audio stem separation (record system audio, then split into vocals/drums/bass/other)
 # bindsym $mod+Shift+s exec --no-startup-id ~/.local/bin/audio-stems-toggle
+
+# Type my email into the focused window (--release so held Alt/Shift do not leak into the typed text)
+bindsym --release $mod+Shift+e exec --no-startup-id xdotool type --clearmodifiers "alexmpetro@gmail.com"
 
 # Real-time note/chord detector popup (taps default sink monitor)
 # bindsym $mod+Shift+e exec --no-startup-id ~/.local/bin/chord-detector-popup
@@ -173,6 +185,8 @@ bindsym $mod+a exec --no-startup-id ~/.local/bin/airpods-toggle
 exec --no-startup-id ~/.xsessionrc
 # exec --no-startup-id xcompmgr -C
 exec --no-startup-id feh --bg-fill ~/.config/assets/wallpapers/valentine-dexheimer-wzTSUHBRVJU-unsplash.jpg
+# Lion clip montage over the feh wallpaper (`lion-wallpaper stop` to get the still back)
+exec --no-startup-id ~/.local/bin/lion-wallpaper
 exec --no-startup-id greenclip daemon
 # exec --no-startup-id ~/.local/bin/window-ring-toggle --start
 exec_always --no-startup-id $HOME/.config/polybar/launch.sh

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1200" font-family="Noto Serif Display, serif" fill="#e8e2d0">
+  <!-- Plato's Divided Line (Republic 509d-511e): cut 4:2:2:1, so the ratio of image to original repeats -->
+  <rect width="1920" height="1200" fill="#0b0b0c"/>
+  <path d="M700 160V747" stroke="#c9a24a" stroke-width="8"/>
+  <path d="M700 747V1040" stroke="#8a8474" stroke-width="8"/>
+  <g stroke="#e8e2d0" stroke-width="4">
+    <path d="M670 160H730M670 551H730M640 747H760M670 942H730M670 1040H730"/>
+  </g>
+  <g font-size="50">
+    <text x="800" y="372">noesis</text>
+    <text x="800" y="666">dianoia</text>
+    <text x="800" y="862">pistis</text>
+    <text x="800" y="1008">eikasia</text>
+  </g>
+  <g font-size="36" font-family="Noto Serif, serif" fill="#a39c8a">
+    <text x="1060" y="372">the forms, by dialectic</text>
+    <text x="1060" y="666">mathematics, from hypotheses</text>
+    <text x="1060" y="862">things</text>
+    <text x="1060" y="1008">shadows and reflections</text>
+  </g>
+</svg>

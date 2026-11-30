@@ -1,0 +1,10 @@
+[Unit]
+Description=Two-way sync ~/Documents/daily_notes with gdrive:daily_notes
+
+[Service]
+Type=oneshot
+ExecStart=/home/alexpetro/.local/bin/daily-notes-sync
+# A large media upload outlasts the 90s default.
+TimeoutStartSec=30min
+StandardOutput=journal
+StandardError=journal

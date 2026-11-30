@@ -1,0 +1,26 @@
+#!/bin/bash
+# crt-toggle - CRT tube look on / off: picom draws every window through picom/crt.glsl
+# (curved screen, scanlines, flicker). Written into picom.conf, so it holds across
+# picom restarts. Starts picom if it is off.
+
+conf=~/.config/picom/picom.conf
+shader=~/.config/picom/crt.glsl
+
+# picom 10 only runs window shaders on the glx backend, so the backend goes with the toggle
+if grep -q '^window-shader-fg' "$conf"; then
+    sed -i -e '/^window-shader-fg/d' -e 's/^backend = .*/backend = "egl";/' "$conf"
+    state=OFF
+else
+    # picom gives a shader no screen size, so the current one is written into it
+    size=$(xdpyinfo | awk '/dimensions:/ { sub("x", ".0, ", $2); print $2 ".0" }')
+    sed -i -E "s/^#define SCREEN .*/#define SCREEN vec2(${size:?no X display})/" "$shader"
+    sed -i 's/^backend = .*/backend = "glx";/' "$conf"
+    echo 'window-shader-fg = "crt.glsl";' >> "$conf"
+    state=ON
+fi
+
+# a full restart: the shader is only loaded at startup
+pkill -x picom
+while pgrep -x picom >/dev/null; do sleep 0.1; done
+picom --daemon
+notify-send -u low -h string:x-canonical-private-synchronous:crt-toggle "CRT" "$state"

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1200" font-family="Noto Serif Display, serif" fill="#e8e2d0">
+  <!-- Pythagorean tetraktys: the octave, fifth and fourth all live inside 1..4 -->
+  <rect width="1920" height="1200" fill="#0b0b0c"/>
+  <g fill="#c9a24a">
+    <circle cx="960" cy="300" r="28"/>
+    <circle cx="885" cy="430" r="28"/><circle cx="1035" cy="430" r="28"/>
+    <circle cx="810" cy="560" r="28"/><circle cx="960" cy="560" r="28"/><circle cx="1110" cy="560" r="28"/>
+    <circle cx="735" cy="690" r="28"/><circle cx="885" cy="690" r="28"/><circle cx="1035" cy="690" r="28"/><circle cx="1185" cy="690" r="28"/>
+  </g>
+  <text x="960" y="900" font-size="60" text-anchor="middle">1 + 2 + 3 + 4 = 10</text>
+</svg>

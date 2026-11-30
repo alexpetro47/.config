@@ -1,0 +1,4 @@
+# rclone bisync filter for ~/Documents/daily_notes <-> gdrive:daily_notes.
+# bisync checksums this file: after any edit it refuses to run until `daily-notes-sync --resync`.
+- /.git/**
+- /.playwright-mcp/**

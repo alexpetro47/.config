@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1200" font-family="Noto Serif Display, serif" fill="#e8e2d0">
+  <!-- The monochord: concord as string-length ratio, the one measured joint in Pythagoreanism -->
+  <rect width="1920" height="1200" fill="#0b0b0c"/>
+  <g stroke="#55524a" stroke-width="3">
+    <path d="M360 300H1560M360 500H1560M360 700H1560M360 900H1560"/>
+  </g>
+  <g stroke="#c9a24a" stroke-width="6">
+    <path d="M360 300H1560M360 500H960M360 700H1160M360 900H1260"/>
+  </g>
+  <g stroke="#e8e2d0" stroke-width="4">
+    <path d="M960 478V522M1160 678V722M1260 878V922"/>
+  </g>
+  <g font-size="42">
+    <text x="360" y="262">the whole string</text>
+    <text x="360" y="462">half — the octave, 2 : 1</text>
+    <text x="360" y="662">two thirds — the fifth, 3 : 2</text>
+    <text x="360" y="862">three quarters — the fourth, 4 : 3</text>
+  </g>
+</svg>

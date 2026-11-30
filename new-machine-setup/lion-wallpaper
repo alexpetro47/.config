@@ -1,0 +1,565 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["PySide6"]
+# ///
+"""lion-wallpaper - desktop background as an endless shuffled montage of nature footage,
+like a nature channel left on: lions and bears first, then other wildlife, forests,
+mountains, reefs and weather, with no people or cities in it. MESSAGES and a few stills
+are flashed over it a few times a day, each one on a spaced-repetition schedule.
+
+  lion-wallpaper        -> start (downloads the clips on first run); replaces a running one
+  lion-wallpaper fetch  -> download any missing clips and stills, then exit
+  lion-wallpaper find   -> search the outlets and add what is new to lion-wallpaper-clips.txt
+  lion-wallpaper saver  -> toggle screensaver-only (Alt+Ctrl+s): an empty i3 workspace with
+                           the bar hidden, so nothing covers the montage
+  lion-wallpaper music  -> deep house in the Spotify app, to play under it
+  lion-wallpaper splat  -> techno Gaussian splats instead of the montage: one set of atoms
+                           that holds a scene (a statue of Christ, a blue tiger in bamboo),
+                           melts into a gel and pulls together as the next, the camera on a
+                           set path through each. Plays the rendered loop when there is one.
+  lion-wallpaper splat render        -> render that loop once to a video, which then plays
+                                        for a fraction of the cost of drawing it live
+  lion-wallpaper splat live [scene]  -> draw it live. scene pins jesus or tiger, or is a
+                                        .spz/.ply/.splat/.ksplat path or URL to run through
+                                        the same shader
+  lion-wallpaper stop   -> back to the static feh wallpaper underneath
+  lion-wallpaper toggle -> stop if it is running, start if it is not (Alt+Ctrl+b)
+
+The rotation is pinned in lion-wallpaper-clips.txt next to this script (a name, then its
+URLs), so every machine fetches the same clips. `find` only adds to it; comment a line out
+to drop that clip for good.
+
+Clips come from keyless, freely licensed outlets (Wikimedia Commons, Mixkit) and any
+YOUTUBE stretches and PINTEREST pins (for this desk only, they are not ours to pass on) into
+~/.local/share/lion-wallpaper, the stills into ~/.local/share/lion-wallpaper-flash
+(any picture dropped in there is flashed too). mpv plays them into a bottom-most Qt window, since i3
+has no desktop layer and picom hides anything drawn on the root window itself.
+For i3 autostart: exec --no-startup-id ~/.local/bin/lion-wallpaper
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+CLIPS = Path.home() / ".local/share/lion-wallpaper"
+# resolve(): ~/.local/bin/lion-wallpaper is a symlink into the repo, the list sits beside the target
+LIST = Path(__file__).resolve().with_name("lion-wallpaper-clips.txt")
+SAVER = "saver"  # the i3 workspace kept empty for screensaver-only
+# Searching species names, not "lion" or "bear": those are mostly military exercises and toys
+SPECIES = ["Panthera leo", "Ursus arctos", "Ursus americanus", "Ursus maritimus",
+           "Tremarctos ornatus", "Helarctos malayanus"]
+SECONDS_PER_CLIP = 20
+FLASH = CLIPS.with_name("lion-wallpaper-flash")
+# The role: one of these lines, or a still, shown over the montage for a moment, each on the
+# spacing set by LADDER below. Edit freely, then re-run lion-wallpaper.
+MESSAGES = [
+    "it's all heart", "out of your head, into the room", "do the thing in front of you",
+    "ask a good question", "that's interesting", "hearken", "be nice to people",
+    "please. thank you.", "give thanks", "bring a present", "lighthearted. play.",
+    "make the joke", "guard down", "make the calls", "it's just yapping",
+    "a builder who made a good product", "lift heavy", "walk. find the rhythm",
+    "clean and friendly", "breathe. slow.", "good routine. good people.",
+    "God is good", "act from love and abundance", "comfortable in my own skin",
+    "life is lived in the arena", "you will not be alone anymore",
+    "God loves you, faults and failures and all",
+    # scripture, spoken (KJV)
+    "be still, and know", "think on these things", "sufficient unto the day",
+    "my yoke is easy", "let not your heart be troubled", "I will never leave thee",
+    "ask. seek. knock.", "go, and do thou likewise", "do it heartily",
+    "perfect love casteth out fear",
+    # the nine fruits, one a flash (Gal 5:22-23)
+    "love", "joy", "peace", "longsuffering", "gentleness", "goodness", "faith",
+    "meekness", "temperance",
+    # cues for an attention move, not claims (daily_notes state-mechanics-convergence.md)
+    "feel it. no agenda.", "neither fight nor feed", "baseline, not spikes",
+    "already ordinary", "need it, or already have it?", "turning, not filling",
+    "wholeness, not perfection",
+]
+# A line stays this long plus this long a word: time to notice it, then subtitle reading speed
+HOLD = (1.5, 0.35)
+HOLD_IMAGE = 3.0
+# Between any two flashes: about 12 an hour at most, since a flash seen more often stops being
+# seen at all. Mostly nothing is due and the slot passes empty.
+EVERY = (150, 450)
+# How long a line or still rests before its next showing, by how often it has been shown:
+# twice more on its first day, then spread over days and weeks, then every two weeks for good.
+# Spaced showings are remembered far better than bunched ones; three weeks is the longest gap
+# tested as best, and that was for recall, so a passing glance gets a shorter one.
+LADDER = [600, 3600, 86400, 3 * 86400, 7 * 86400, 14 * 86400]
+NEW_PER_DAY = 6  # so they do not all fall due on the same days
+SHOWN = Path.home() / ".local/state/lion-wallpaper/shown.json"  # delete it to start the spacing over
+# Wikimedia Commons page ids: lion, pride, summit cross at sunrise, Colosseum,
+# stargazer, lighthouse in a storm, snow peak, two golden eagles
+IMAGES = [121188762, 21289377, 164599146, 152009086, 142168411, 137900394, 179942574,
+          2888551, 120444128,
+          # paintings: Daniel in the lions' den (Riviere), Peaceable Kingdom (Hicks),
+          # Sower at Sunset (Van Gogh), The Angelus (Millet), School of Athens (Raphael),
+          # Plato's Cave (Saenredam), The Great Wave (Hokusai)
+          34947973, 21880629, 137920484, 21856461, 2194482, 150506794, 5576388]
+# name -> (YouTube video id, "start-end" in seconds): the stretch cut into the montage
+YOUTUBE = {
+    # off while the montage is nature only; uncomment and `lion-wallpaper fetch` to bring one back
+    # "walk-la-night": ("snHDjUBu4Fw", "1200-1290"),
+    # "walk-la-downtown": ("fIFJjVbWR40", "120-210"),
+    # "emmets-place": ("984ksjle4YA", "120-210"),
+    # "kobe-workout": ("VciSpKaHifs", "60-150"),
+    # "ali-training": ("D5o-yxwBJuk", "10-100"),
+    # "rodtang-training": ("G7hcZGE67Vs", "10-100"),
+    # "rocky-montage": ("_YYmfM2TfUA", "10-160"),
+    # "oceans-banter": ("0-R9UewCXeE", "5-95"),
+    # "ted-lasso-darts": ("3S16b-x5mRA", "90-240"),
+    # "fnl-clear-eyes": ("fQPe4RigYmg", "0-80"),
+    # "chef-cubanos": ("wBw_RnmCPYc", "5-180"),
+    # "jiro-sushi": ("M-aGPniFvS0", "5-115"),
+    # "mcconaughey-lincoln": ("bPLFqtV7dGY", "0-60"),
+}
+# Pinterest boards or single pins, by URL: every video pin in them joins the montage
+PINTEREST = [
+]
+PLAYLIST = "spotify:playlist:37i9dQZF1DX2TRYkJECvfC"  # Spotify's own "Deep House Relax"
+# Tag searches are loose: lion dances, leopard costumes, phone-shaped clips, 3D renders;
+# and nature footage has no people or anything they built in it
+SKIP = re.compile(r"dance|lion-statue|mating|costume|gecko|barber|halloween|vertical|-3d|smart|firm-handshake|runs-past"
+                  r"|\b(man|woman|girl|boy|kids|baby|couple|lovers|people|person|tourists?|diver|paddleboarder"
+                  r"|finger|rancher|highway|road|streets?|city|urban|buildings|bridge|boats?|motorboats|pier|dock"
+                  r"|cabins|van|plane|window|cage|tank|pool|aquarium|zoo|park|shop|pot|fountain|roof|christmas"
+                  r"|raft|polluted|subway|bowl|square|traffic|heart|call|construction|office|luxury|skiing"
+                  r"|snowboarding|fire|mirror|decoration)\b", re.I)
+# Mixkit tag page -> what a clip's slug must contain to count as on-topic
+MIXKIT = {
+    "lion": "lion", "lions": "lion", "bear": "bear", "polar-bear": "bear",
+    "eagle": "eagle", "shark": "shark", "leopard": "leopard", "elephant": "elephant",
+    "tiger": "tiger", "deer": "deer|springbok", "horse": "horses",
+    "savanna": "cheetah|giraffe|ostrich|herds|savanna",
+    "wildlife": "bird|parrot|chameleon|lizard|toad|gorilla|camel",
+    "birds": "bird|seagull|flamingo|parrot|bulbul", "butterfly": "butterfl",
+    "underwater": "fish|turtle|dolphin|reef|undersea", "coral-reef": "coral", "fish": "fish",
+    "forest": "forest|trees|creek|stream|meadow", "waterfall": "waterfall|falls",
+    "mountain": "mountain|alps|valley|canyon|milky-way", "snow": "snow|pine",
+    "river": "river|creek", "lake": "lake|lagoon|pond|ripple",
+    "ocean": "sea|ocean|wave|island|coast|beach", "waves": "wave",
+    "desert": "desert|dunes|arid", "clouds": "cloud|sky|moon|meadow",
+    "sunrise": "sunrise|sun-rising", "rain": "rain|thunder|lightning",
+    "aurora": "aurora|northern-lights", "flowers": "flower|blossom|tulip",
+    # farmland, what the parables are told with: sower, vine, shepherd
+    "wheat": "wheat|grain", "vineyard": "vineyard|grapes", "sheep": "sheep|lambs",
+}
+PER_PAGE = 6  # for everything but lions and bears, so no one habitat crowds out the rest
+# Wikimedia answers 429 to any agent that does not describe itself
+AGENT = {"User-Agent": "lion-wallpaper/1.0 (personal desktop wallpaper script; https://commons.wikimedia.org) python-urllib"}
+MPV = "mpv --wid=.*lion-wallpaper"
+# Anchored to the interpreter so a shell or editor with the words in its argv never matches
+# `splat render` is left out: it is not on the desktop, so stop and toggle leave it to finish
+SPLAT = "^[^ ]*(python|uv)[^ ]* .*lion-wallpaper splat($| live)"
+FLASH_LUA = """local utils = require("mp.utils")
+local cfg = utils.parse_json([==[CONFIG]==])
+local text = mp.create_osd_overlay("ass-events")
+math.randomseed(os.time())
+-- a clip longer than its turn starts somewhere new each time
+mp.add_hook("on_preloaded", 50, function()
+  local spare = (mp.get_property_number("duration") or 0) - cfg.clip
+  if spare > 1 then mp.set_property("file-local-options/start", tostring(math.random() * spare)) end
+end)
+-- an upright clip (most pins) is shown whole between black bars, not cropped to a strip
+mp.observe_property("video-params/aspect", "number", function(_, aspect)
+  if aspect then mp.set_property_number("panscan", aspect < 1 and 0 or 1) end
+end)
+-- shown[key] = {n = times shown, t = when last, born = when first}; kept across restarts, as the spacing runs over weeks
+local state = io.open(cfg.state)
+local shown = state and utils.parse_json(state:read("*a")) or {}
+if state then state:close() end
+-- the item most overdue for its next showing, else a new one, else nothing
+local function pick()
+  local now, fresh, new, best, worst = os.time(), 0, {}, nil, 0
+  for _, item in ipairs(cfg.items) do
+    local seen = shown[item.key]
+    if not seen then
+      new[#new + 1] = item
+    else
+      if now - seen.born < 86400 then fresh = fresh + 1 end
+      local late = now - seen.t - cfg.ladder[math.min(seen.n, #cfg.ladder)]
+      if late >= worst then best, worst = item, late end
+    end
+  end
+  -- new ones a few a day: brought in together they would all fall due on the same days for good
+  if not best and fresh < cfg.new_per_day and #new > 0 then best = new[math.random(#new)] end
+  return best
+end
+local function flash()
+  mp.add_timeout(cfg.every[1] + math.random() * (cfg.every[2] - cfg.every[1]), flash)
+  local item = pick()
+  if not item then return end
+  local hold, clear
+  if item.image then
+    mp.commandv("overlay-add", 0, 0, 0, item.image, 0, "bgra", cfg.width, cfg.height, cfg.width * 4)
+    hold, clear = cfg.hold_image, function() mp.commandv("overlay-remove", 0) end
+  else
+    text.data = "{\\\\an5\\\\fnNoto Serif Display\\\\fs96\\\\b0\\\\fsp2\\\\bord1\\\\blur1\\\\shad2}" .. item.text
+    text:update()
+    hold, clear = cfg.hold[1] + cfg.hold[2] * select(2, item.text:gsub("%S+", "")), function() text:remove() end
+  end
+  mp.add_timeout(hold, clear)
+  local seen = shown[item.key] or {n = 0, born = os.time()}
+  seen.n, seen.t = seen.n + 1, os.time()
+  shown[item.key] = seen
+  local out = io.open(cfg.state .. ".part", "w")
+  out:write((utils.format_json(shown)))  -- it returns an error value too, which write would choke on
+  out:close()
+  os.rename(cfg.state .. ".part", cfg.state)
+end
+flash()
+"""
+# The splat scenes, shader and timeline; it documents its own query parameters
+PAGE = Path(__file__).resolve().with_name("lion-wallpaper-splat.html")
+SPLATS = CLIPS.with_name("lion-wallpaper-splat")
+LOOP = SPLATS / "loop.mp4"
+# Michelangelo's Risen Christ, a plaster cast scanned by Statens Museum for Kunst (public domain)
+STATUE = ("https://upload.wikimedia.org/wikipedia/commons/8/80/Michelangelo_Buonarroti%2C_Den_genopstandne_Kristus"
+          "%2C_st%C3%A5ende_med_korset%2C_%2C_KAS422%2C_Statens_Museum_for_Kunst.stl")
+
+
+def get(url):
+    return urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=60)
+
+
+def commons():
+    """(path, [url]) for Wikimedia Commons videos about the species."""
+    for species in SPECIES:
+        query = urllib.parse.urlencode({
+            "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
+            "gsrsearch": f'"{species}" filetype:video', "gsrlimit": 50,
+            "prop": "videoinfo", "viprop": "url|size",
+        })
+        found = json.load(get(f"https://commons.wikimedia.org/w/api.php?{query}"))
+        for page in found.get("query", {}).get("pages", {}).values():
+            info = page["videoinfo"][0]
+            if (info["width"] >= 1280 and info["duration"] <= 150 and info["size"] <= 80e6
+                    and not SKIP.search(page["title"])):
+                url = info["url"].split("?")[0]  # the API tacks utm_ tracking on
+                yield CLIPS / f"commons-{page['pageid']}{Path(url).suffix}", [url]
+
+
+def mixkit():
+    """(path, [1080p url, 720p url]) for Mixkit's tag pages; not every clip has 1080p."""
+    for term, wanted in MIXKIT.items():
+        time.sleep(5)  # Mixkit answers 429 to a burst of tag pages
+        html = get(f"https://mixkit.co/free-stock-video/{term}/").read().decode()
+        # dict.fromkeys keeps page order, so the same first clips are picked on every run
+        found = dict.fromkeys(re.findall(r'/free-stock-video/([a-z0-9-]+)-(\d+)/"', html))
+        keep = [c for c in found if re.search(wanted, c[0]) and not SKIP.search(c[0])]
+        for slug, clip in keep if wanted in ("lion", "bear") else keep[:PER_PAGE]:
+            base = f"https://assets.mixkit.co/videos/{clip}/{clip}"
+            yield CLIPS / f"mixkit-{slug}-{clip}.mp4", [f"{base}-1080.mp4", f"{base}-720.mp4"]
+
+
+def listed(dropped=False):
+    """(path, urls) for the clips pinned in LIST; dropped=True for the commented-out lines too."""
+    for line in LIST.read_text().splitlines():
+        name, *urls = line.lstrip("# " if dropped else "").split() or ["#"]
+        if urls and not name.startswith("#"):
+            yield CLIPS / name, urls
+
+
+def find():
+    """Append to LIST what the outlets have that it has never seen."""
+    known = {target.name for target, _ in listed(dropped=True)}
+    new = {target.name: urls for source in (commons, mixkit) for target, urls in source()
+           if target.name not in known}
+    with LIST.open("a") as out:
+        out.writelines(f"{name} {' '.join(urls)}\n" for name, urls in new.items())
+    print(len(new), "new clips listed in", LIST, "- prune it, then: lion-wallpaper fetch")
+
+
+def stills():
+    """(path, [url]) for the IMAGES, scaled down to 1920 wide."""
+    query = urllib.parse.urlencode({
+        "action": "query", "format": "json", "pageids": "|".join(map(str, IMAGES)),
+        "prop": "imageinfo", "iiprop": "url", "iiurlwidth": 1920,
+    })
+    pages = json.load(get(f"https://commons.wikimedia.org/w/api.php?{query}"))["query"]["pages"]
+    for page in pages.values():
+        yield FLASH / f"commons-{page['pageid']}.jpg", [page["imageinfo"][0]["thumburl"]]
+
+
+def yt_dlp(*args):
+    """Run yt-dlp; True when it got everything it was asked for."""
+    # The newest yt-dlp on every run, and node for it: YouTube locks old ones out in months
+    return subprocess.run(["uvx", "--quiet", "--from", "yt-dlp[default]@latest", "yt-dlp",
+                           "--quiet", "--no-warnings", "--js-runtimes", "node", *args]).returncode == 0
+
+
+def youtube():
+    """Cut each YOUTUBE stretch into the clips: video only, the montage is silent."""
+    for name, (video, stretch) in YOUTUBE.items():
+        target = CLIPS / f"youtube-{name}.mp4"
+        if target.exists():
+            continue
+        done = yt_dlp("--download-sections", f"*{stretch}",
+                      "-f", "bv[height<=1080][fps<=30][vcodec^=avc1]/bv[height<=1080]",
+                      "-o", str(target), f"https://www.youtube.com/watch?v={video}")
+        print("got" if done else "failed", target.name, flush=True)
+
+
+def pinterest():
+    """Every video pin of the PINTEREST boards and pins into the clips; yt-dlp passes over
+    picture pins and the clips it already has."""
+    for url in PINTEREST:
+        done = yt_dlp("--ignore-errors", "-f", "bv*[height<=1080]/b[height<=1080]",
+                      "-o", str(CLIPS / "pinterest-%(id)s.%(ext)s"), url)
+        print("got" if done else "some failed in", url, flush=True)
+
+
+def fetch():
+    CLIPS.mkdir(parents=True, exist_ok=True)
+    FLASH.mkdir(parents=True, exist_ok=True)
+    # LIST and YOUTUBE are the whole rotation: a clip of theirs that is no longer in them goes
+    pinned = {target for target, _ in listed()} | {CLIPS / f"youtube-{name}.mp4" for name in YOUTUBE}
+    for stale in {*CLIPS.glob("commons-*"), *CLIPS.glob("mixkit-*"), *CLIPS.glob("youtube-*")} - pinned:
+        if stale.suffix != ".part":
+            stale.unlink()
+    for source in (listed, stills):
+        try:
+            for target, urls in source():
+                name = target.name
+                if target.exists():
+                    continue
+                for url in urls:
+                    try:
+                        part = target.with_suffix(".part")
+                        part.write_bytes(get(url).read())
+                        part.rename(target)
+                        print("got", name, flush=True)
+                        break
+                    except urllib.error.HTTPError as error:
+                        failure = f"{name}: {error}"
+                else:
+                    print(failure, file=sys.stderr)
+        except OSError as error:  # one outlet down must not cost us the other
+            print(f"{source.__name__}: {error}", file=sys.stderr)
+    youtube()
+    pinterest()
+    return [p for p in CLIPS.iterdir() if p.suffix != ".part"]
+
+
+def stop():
+    subprocess.run(["pkill", "-f", MPV])
+    found = subprocess.run(["pgrep", "-f", SPLAT], capture_output=True, text=True).stdout
+    for pid in set(map(int, found.split())) - {os.getpid(), os.getppid()}:
+        os.kill(pid, signal.SIGTERM)
+
+
+def to_desktop(app, window):
+    """Show window as the desktop layer: under every other window, off i3's books."""
+    from PySide6.QtCore import Qt
+
+    # No Qt.WindowTransparentForInput: mpv then never maps its video window and hangs.
+    window.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnBottomHint
+                          | Qt.X11BypassWindowManagerHint
+                          | Qt.WindowDoesNotAcceptFocus | Qt.Tool)
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.setStyleSheet("background: black")
+    # shortcut: one picture stretched over the whole virtual screen, upgrade to a window per monitor if a second display makes it look wrong
+    window.setGeometry(app.primaryScreen().virtualGeometry())
+    window.show()
+    window.lower()
+
+
+def flash_script(width, height):
+    """Write the mpv script that flashes MESSAGES and the stills; returns its path."""
+    cache = Path.home() / ".cache/lion-wallpaper" / f"{width}x{height}"
+    cache.mkdir(parents=True, exist_ok=True)
+    items = [{"key": message, "text": message} for message in MESSAGES]
+    for still in sorted(FLASH.iterdir()) if FLASH.is_dir() else []:
+        raw = cache / f"{still.name}.bgra"
+        # mpv's overlay-add takes raw BGRA at the window's size and nothing else
+        if still.suffix != ".part" and not raw.exists():
+            part = raw.with_suffix(".part")
+            done = subprocess.run([
+                "ffmpeg", "-loglevel", "error", "-y", "-i", str(still), "-frames:v", "1", "-vf",
+                f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}",
+                "-pix_fmt", "bgra", "-f", "rawvideo", str(part)])
+            if done.returncode == 0:
+                part.rename(raw)
+        if raw.exists():
+            items.append({"key": still.name, "image": str(raw)})
+    SHOWN.parent.mkdir(parents=True, exist_ok=True)
+    config = {"items": items, "hold": HOLD, "hold_image": HOLD_IMAGE, "every": EVERY, "ladder": LADDER,
+              "new_per_day": NEW_PER_DAY, "state": str(SHOWN),
+              "clip": SECONDS_PER_CLIP, "width": width, "height": height}
+    script = cache / "flash.lua"
+    script.write_text(FLASH_LUA.replace("CONFIG", json.dumps(config, ensure_ascii=False)))
+    return script
+
+
+def music():
+    """Deep house from the Spotify app, which is started if it is not up."""
+    if subprocess.run(["playerctl", "--player=spotify", "open", PLAYLIST]).returncode:
+        subprocess.Popen(["spotify", f"--uri={PLAYLIST}"], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def saver():
+    """Toggle screensaver-only: an empty workspace with the bar hidden, back to where you were."""
+    spaces = subprocess.run(["i3-msg", "-t", "get_workspaces"], capture_output=True, text=True)
+    on = any(s["focused"] and s["name"] == SAVER for s in json.loads(spaces.stdout))
+    subprocess.run(["i3-msg", "workspace back_and_forth" if on else f"workspace {SAVER}"],
+                   stdout=subprocess.DEVNULL)
+    subprocess.run(["polybar-msg", "cmd", "show" if on else "hide"], stdout=subprocess.DEVNULL)
+    if not on and subprocess.run(["pgrep", "-f", f"{MPV}|{SPLAT}"], capture_output=True).returncode:
+        start()
+
+
+def play(arguments):
+    """mpv as the desktop, until it exits. arguments(size) gives what to play, size being the desktop's in pixels."""
+    from PySide6.QtCore import QProcess
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    app = QApplication(sys.argv[:1])
+    window = QWidget()
+    to_desktop(app, window)
+    size = window.size() * window.devicePixelRatio()
+
+    mpv = QProcess()
+    mpv.setProcessChannelMode(QProcess.ForwardedChannels)
+    mpv.finished.connect(app.quit)
+    mpv.start("mpv", [
+        f"--wid={int(window.winId())}", "--no-config", "--no-audio", "--really-quiet",
+        "--panscan=1.0", "--hwdec=auto", "--no-osc", "--osd-level=0",
+        "--no-input-default-bindings", "--input-vo-keyboard=no", "--no-input-cursor",
+        "--cursor-autohide=no", *arguments(size),
+    ])
+    sys.exit(app.exec())
+
+
+def start():
+    stop()
+    if not (CLIPS.is_dir() and any(CLIPS.iterdir())) and not fetch():
+        sys.exit("lion-wallpaper: no clips downloaded, check the network and re-run")
+    play(lambda size: ["--shuffle", "--loop-playlist=inf", f"--length={SECONDS_PER_CLIP}",
+                       f"--script={flash_script(size.width(), size.height())}", str(CLIPS)])
+
+
+def splat_page(view, **query):
+    """Load PAGE into view with its query; the statue scan is downloaded on first use."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtWebEngineCore import QWebEngineSettings
+
+    if query.get("scene", "") in ("", "jesus"):
+        statue = SPLATS / "christ.stl"
+        if not statue.exists():
+            SPLATS.mkdir(parents=True, exist_ok=True)
+            with get(STATUE) as response:
+                statue.write_bytes(response.read())
+        query["stl"] = statue.as_uri()
+    # The page has a file:// origin so it may read the local statue or scene; it also needs the CDNs.
+    for allowed in (QWebEngineSettings.LocalContentCanAccessRemoteUrls,
+                    QWebEngineSettings.LocalContentCanAccessFileUrls):
+        view.settings().setAttribute(allowed, True)
+    url = QUrl.fromLocalFile(str(PAGE))
+    url.setQuery(urllib.parse.urlencode(query))
+    view.load(url)
+
+
+def splat(scene):
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+    from PySide6.QtWidgets import QApplication
+
+    stop()
+    local = Path(scene).expanduser()
+    if local.is_file():
+        scene = local.resolve().as_uri()
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)  # so `stop` ends the Qt loop
+    app = QApplication(sys.argv[:1])
+    view = QWebEngineView()
+    splat_page(view, scene=scene)
+    to_desktop(app, view)
+    sys.exit(app.exec())
+
+
+def splat_render():
+    """Step the page through every frame of its loop, off screen, and encode them as LOOP."""
+    import base64
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+    from PySide6.QtWidgets import QApplication
+
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    app = QApplication(sys.argv[:1])
+    view = QWebEngineView()
+    splat_page(view, render=1)
+    # The size of the desktop, so the frames are the ones the live page draws, but past its right edge
+    view.setWindowFlags(Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint | Qt.WindowDoesNotAcceptFocus | Qt.Tool)
+    view.setAttribute(Qt.WA_ShowWithoutActivating)
+    screen = app.primaryScreen().virtualGeometry()
+    view.setGeometry(screen.right() + 1, screen.top(), screen.width(), screen.height())
+    view.show()
+
+    # Doubled without smoothing before 4:2:0 halves the colour, so every pixel of the page keeps its own
+    # colour; crf 16 leaves their hard edges intact.
+    part = LOOP.with_suffix(".part.mp4")
+    encoder = subprocess.Popen(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", "30", "-c:v", "png", "-i", "-",
+         "-vf", "scale=iw*2:ih*2:flags=neighbor", "-c:v", "libx264", "-preset", "slow", "-crf", "16",
+         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(part)], stdin=subprocess.PIPE)
+    frames = 0
+
+    def drain(frame=None):
+        nonlocal frames
+        if encoder.poll() is not None:
+            return app.exit(1)  # ffmpeg gave up; it has said why
+        if frame == "done":
+            encoder.stdin.close()
+            if encoder.wait() == 0:
+                part.replace(LOOP)
+                print(f"\n{frames} frames in {LOOP}")
+            return app.exit(encoder.returncode)
+        if frame:
+            encoder.stdin.write(base64.b64decode(frame.partition(",")[2]))
+            frames += 1
+            print(f"\r{frames} frames", end="", flush=True)
+        # the page keeps a queue of finished frames; an empty answer means it is still drawing
+        QTimer.singleShot(0 if frame else 50, lambda: view.page().runJavaScript(
+            "window.rendered && window.rendered.shift()", 0, drain))
+
+    drain()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    command = sys.argv[1] if len(sys.argv) > 1 else "start"
+    if command == "fetch":
+        print(len(fetch()), "clips in", CLIPS)
+    elif command == "find":
+        find()
+    elif command == "saver":
+        saver()
+    elif command == "stop":
+        stop()
+    elif command == "toggle":
+        # pgrep exits 0 when a montage or splat is up
+        stop() if not subprocess.run(["pgrep", "-f", f"{MPV}|{SPLAT}"], capture_output=True).returncode else start()
+    elif command == "music":
+        music()
+    elif command == "start":
+        start()
+    elif command == "splat":
+        mode, scene = (sys.argv[2:] + ["", ""])[:2]
+        if mode == "render":
+            splat_render()
+        elif mode == "live" or not mode and not LOOP.exists():
+            splat(scene)
+        elif not mode:
+            stop()
+            play(lambda size: ["--scale=nearest", "--loop-file=inf", str(LOOP)])
+        else:
+            sys.exit(__doc__)
+    else:
+        sys.exit(__doc__)

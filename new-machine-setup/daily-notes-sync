@@ -1,0 +1,23 @@
+#!/bin/sh
+# Two-way sync of ~/Documents/daily_notes with gdrive:daily_notes (run every 15 min by
+# daily-notes-sync.timer). Extra args pass through:
+#   daily-notes-sync --resync     first run on a machine, or after editing the filter file
+#   daily-notes-sync --dry-run
+# Git history stays out of Drive (filter file); GitHub remains the versioned copy.
+
+# Full path: systemd's PATH has no ~/.local/bin, so a bare `rclone` is apt's 1.60, which lacks
+# these bisync flags (install-packages.sh puts the current build here).
+"$HOME/.local/bin/rclone" bisync "$HOME/Documents/daily_notes" gdrive:daily_notes \
+    --filters-file "$HOME/.config/rclone/daily-notes-filter.txt" \
+    --drive-skip-gdocs \
+    --resilient --recover --max-lock 2m \
+    --conflict-resolve newer \
+    "$@"
+rc=$?
+
+# 1 is transient (offline, Drive hiccup) and the next run retries. Anything higher means bisync
+# refused to continue and will keep refusing, so say so instead of failing quietly in the journal.
+if [ "$rc" -gt 1 ]; then
+    notify-send -u critical "daily-notes-sync" "bisync aborted (exit $rc). Check: journalctl --user -u daily-notes-sync, then run: daily-notes-sync --resync" 2>/dev/null
+fi
+exit "$rc"

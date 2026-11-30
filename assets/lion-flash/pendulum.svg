@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1200" font-family="Noto Serif Display, serif" fill="#e8e2d0">
+  <!-- The swing (Kybalion rhythm; state-mechanics-convergence.md section 7): on the downswing, non-negative rather than positive -->
+  <rect width="1920" height="1200" fill="#0b0b0c"/>
+  <path d="M592.9 724.3A640 640 0 0 0 1327.1 724.3" stroke="#55524a" stroke-width="4" stroke-dasharray="14 14" fill="none"/>
+  <g stroke="#55524a" stroke-width="3" fill="none">
+    <path d="M960 200L592.9 724.3M960 200L1327.1 724.3"/>
+    <circle cx="592.9" cy="724.3" r="34"/><circle cx="1327.1" cy="724.3" r="34"/>
+  </g>
+  <path d="M960 200L741.1 801.4" stroke="#e8e2d0" stroke-width="5"/>
+  <circle cx="960" cy="200" r="10"/>
+  <circle cx="741.1" cy="801.4" r="36" fill="#c9a24a"/>
+  <text x="960" y="1040" font-size="64" text-anchor="middle">neither fight nor feed</text>
+</svg>

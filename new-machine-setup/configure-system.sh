@@ -62,6 +62,11 @@ log "Backup reminder timer enabled"
 systemctl --user enable --now security-audit.timer 2>/dev/null || log "WARN: security-audit.timer enable failed"
 log "Security audit timer enabled"
 
+# Runs harmlessly red until the one-time `daily-notes-sync --resync` (needs the gdrive remote
+# and the daily_notes clone): bisync refuses to sync without a prior listing.
+systemctl --user enable --now daily-notes-sync.timer 2>/dev/null || log "WARN: daily-notes-sync.timer enable failed"
+log "Daily notes sync timer enabled"
+
 # Taildrop (phone <-> laptop files over Tailscale; replaces KDE Connect). The operator lets
 # the user-level receiver run without root.
 sudo tailscale set --operator="$USER" 2>/dev/null || log "WARN: tailscale operator not set (tailscale not up yet?)"
@@ -238,11 +243,6 @@ else
 fi
 
 # =============================================================================
-# VERIFICATION
-# =============================================================================
-log ""
-log "Verification:"
-# =============================================================================
 # CLAUDE IN CHROME ON BY DEFAULT
 # =============================================================================
 # ~/.claude.json is Claude Code's state file (not tracked), created on first `claude` run.
@@ -259,6 +259,11 @@ else
     log "~/.claude.json missing - run claude once, then re-run to turn on Claude in Chrome"
 fi
 
+# =============================================================================
+# VERIFICATION
+# =============================================================================
+log ""
+log "Verification:"
 log "  OpenGL: $(glxinfo 2>/dev/null | grep 'OpenGL renderer' | cut -d: -f2 | xargs || echo 'N/A')"
 log "  Audio:  $(pactl info 2>/dev/null | grep 'Server Name' | cut -d: -f2 | xargs || echo 'N/A')"
 log "  Network: $(nmcli device status 2>/dev/null | head -2 | tail -1 || echo 'N/A')"
